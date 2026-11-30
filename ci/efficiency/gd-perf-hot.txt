@@ -1,0 +1,21 @@
+# Runtime scripts checked by gs-ci scripts/check-gd-perf.py (tools/gd_perf_lint.py).
+# One fnmatch glob per line over tracked paths. Baseline: ci/efficiency/gd-perf.tsv (shrink only).
+addons/gs_achievements/core/gs_achievement.gd
+addons/gs_achievements/core/gs_achievement_catalogue.gd
+addons/gs_achievements/core/gs_achievement_progress.gd
+addons/gs_achievements/core/gs_achievement_rule.gd
+addons/gs_achievements/gs_achievements_api.gd
+addons/gs_achievements/gs_achievements_plugin.gd
+addons/gs_achievements/net/gs_achievement_reporter.gd
+addons/gs_achievements/net/gs_points_reporter.gd
+addons/gs_achievements/net/gs_points_reporter_config.gd
+addons/gs_achievements/runtime/gs_achievement_stats_link.gd
+addons/gs_achievements/runtime/gs_achievement_tracker.gd
+addons/gs_achievements/store/gs_achievement_sql_schema.gd
+addons/gs_achievements/store/gs_achievement_store.gd
+addons/gs_achievements/store/gs_achievement_store_file.gd
+addons/gs_achievements/store/gs_achievement_store_memory.gd
+addons/gs_achievements/store/gs_achievement_store_sql.gd
+
+# Run once or per event (specs, validation, parsing, serialization), not per frame:
+cold+: ^(from_.*|to_.*|describe.*|specs|cvar_specs|set_cvar|follow_cvars|validate.*|parse_.*|_parse_.*|serialize.*|deserialize.*|save.*|_save.*|open.*|close.*|start.*|stop.*|connect.*|disconnect.*)$
