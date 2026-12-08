@@ -168,3 +168,15 @@ The whole collection is at [zeesgames.com](https://zeesgames.com).
 ## Licence
 
 MIT. See [LICENSE](LICENSE). Only the TMC back-end web infrastructure is not open source; if you use your own back end, you build that part yourself.
+
+## Status: work in progress
+
+GameSpice is large and still a big work in progress, in active development. A lot of it works, but it is not ready for general use yet. APIs, addon versions and layouts can change, so expect rough edges and breaking changes. No dates are promised.
+
+It is also a very large codebase: 94 public repositories in this organisation, many addons and many games built on them, and about 5,200 lines of code in this repo. That size is a big part of why things take time to finish and polish.
+
+- Works today: Achievements for Godot 4.7+, kept as data. You declare rules over per-player numbers once, and a dedicated server can check what a player has earned without loading any picture, icon or scene.
+- Tested: headless suites `achievements_selftest.tscn`, `points_selftest.tscn`, `achievements_sql_live.tscn`.
+- In use: games in Zee's Games run it on live servers.
+- Not ready: the API is still moving; the latest tag is `v0.1.17` and any tag can still bring breaking changes.
+- Problems and plans: [issue tracker](https://github.com/gamespice-platform/achievements/issues).
