@@ -8,10 +8,15 @@ It supports counters, bests, tiers, hidden and secret entries, progress that is 
 
 Why data? An achievement whose condition lives inside the code that awards it cannot be listed, shown as progress, or checked against a save file. As data, a server can validate the whole catalogue at boot.
 
-## Install
+## Install / Getting started
 
 1. Copy `addons/gs_achievements/` `addons/gs_core/` (from [GameSpice Core](https://github.com/gamespice-platform/core)) and `addons/gs_save/` (from [GameSpice Save](https://github.com/gamespice-platform/save)) into your project.
 2. Enable gs-achievements in *Project > Project Settings > Plugins*.
+
+```bash
+git clone https://github.com/gamespice-platform/achievements
+cp -r achievements/addons/gs_achievements your-project/addons/   # then enable the plugin
+```
 
 Optional, and never named in the source:
 
@@ -21,6 +26,23 @@ Optional, and never named in the source:
 | [GameSpice Auth](https://github.com/gamespice-platform/auth) | The back-end client for reporting. |
 | [GameSpice SQL](https://github.com/gamespice-platform/sql) | SQLite, Postgres or MySQL/MariaDB storage. |
 | [GameSpice Cloud](https://github.com/gamespice-platform/cloud) | The RSA signature `GSPointsReporter` signs its batches with. |
+
+## What it does
+
+| Class | What it does |
+| --- | --- |
+| `GSAchievement` | One thing a player can earn, as a document that can be checked without loading anything. |
+| `GSAchievementCatalogue` | Everything a game can award, declared once. |
+| `GSAchievementProgress` | One player's numbers and what they have earned. |
+| `GSAchievementReporter` | Sends unlocks to the TMC backbone, in batches, through a client it never names. |
+| `GSAchievementRule` | One condition over one number: "kills at least 1000", "deaths at most 0". |
+| `GSAchievementSqlSchema` | The two achievement tables, their statements and their row mapping, in one place. |
+| `GSAchievementStatsLink` | Feeds a [GSAchievementTracker] from a GameSpice Stats tracker, without naming one. |
+| `GSAchievementStore` | Where a player's progress lives. |
+| `GSAchievementStoreFile` | One JSON file per player, under a directory. |
+| `GSAchievementStoreMemory` | Progress held in memory and lost on exit. |
+| `GSAchievementStoreSql` | Progress in real tables, in whichever SQL a GameSpice SQL driver speaks. |
+| `GSAchievementTracker` | Holds what players have done, decides what they have earned, and says so. |
 
 ## Quick start
 
@@ -164,6 +186,11 @@ Every game in the collection vendors it:
 - [Look At Me](https://zeesgames.com/look-at-me)
 
 The whole collection is at [zeesgames.com](https://zeesgames.com).
+
+## Documentation
+
+- [`docs/design.md`](docs/design.md): Design.
+- [`docs/history.md`](docs/history.md): History.
 
 ## Status
 
