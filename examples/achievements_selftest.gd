@@ -13,7 +13,7 @@ extends "res://examples/achievements_selftest_rules.gd"
 ## [/codeblock]
 
 const SECTIONS := 15
-const CHECKS := 189
+const CHECKS := 196
 
 
 ## A stand-in for GameSpice Stats' tracker, which this addon never names.

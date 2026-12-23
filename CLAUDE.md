@@ -39,7 +39,7 @@ Paths except `examples/` are in `addons/gs_achievements/`.
 
 The family's two steps ([family CLAUDE.md](../../CLAUDE.md#validating-anything)), then `godot --headless --path . res://examples/achievements_selftest.tscn` and `res://examples/points_selftest.tscn`. The SQL store against real databases, through gs-sql's gateway (SQLite always; Postgres and MySQL/MariaDB when `GS_SQL_PG_DSN` / `GS_SQL_MYSQL_DSN` are set): `../gs-sql/tools/test_live.sh . res://examples/achievements_sql_live.tscn`.
 
-The suite prints seven `ERR achievements …` lines on every green run (five `could not be read`, two refused unlock batches), two of them in its SQL section. They are the point: a store never opened and a read failure, each asserted to be reported as a failed load rather than a blank player.
+The suite prints eight `ERR achievements …` lines on every green run (five `could not be read`, three refused unlock batches), two of them in its SQL section. They are the point: a store never opened and a read failure, each asserted to be reported as a failed load rather than a blank player.
 
 The points suite prints four `ERR achievements.points` lines (a PEM that is not a key, a missing key file, a 400 batch dropped, a full queue) and one engine `Error parsing key` line for that PEM, each asserted.
 

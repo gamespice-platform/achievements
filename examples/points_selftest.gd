@@ -5,7 +5,7 @@ extends "res://examples/achievements_selftest_sql.gd"
 ## Run: godot --headless --path . res://examples/points_selftest.tscn
 
 const SECTIONS := 9
-const CHECKS := 65
+const CHECKS := 66
 const JOURNAL := "user://points_selftest/queue.jsonl"
 
 
