@@ -7,5 +7,6 @@ extends RefCounted
 # 1: everything before this file existed (an absent file reads as 1).
 # 2: the points journal: GSPointsReporterConfig.persist_queue, queue_path, resolved_queue_path();
 #    GSPointsReporter.replayed, journal_error (unsent events are resent on the next configure()).
-const LEVEL := 2
+# 3: GSAchievementReporter.save_pending() (unlocks not yet accepted are sent by the next start) and flush_ended.
+const LEVEL := 3
 const OLDEST := 1

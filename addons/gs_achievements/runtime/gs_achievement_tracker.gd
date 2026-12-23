@@ -544,6 +544,8 @@ func listing(player: String) -> Array[Dictionary]:
 func _exit_tree() -> void:
 	if register_as != &"":
 		GSRegistry.unregister_instance(register_as, self)
+	if report_to_backbone and reporter != null:
+		reporter.save_pending()
 
 
 func describe() -> Dictionary:

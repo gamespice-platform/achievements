@@ -42,6 +42,9 @@ extends RefCounted
 ## account uid would undo it from the reporting side. An id beginning with
 ## [code]backbone:[/code] is refused before it leaves the process.
 
+## A flush has its answer.
+signal flush_ended(result: GSResult)
+
 const CHANNEL := "achievements"
 
 ## The scopes an integration needs, named so a 403 can say which box to tick.
@@ -57,6 +60,12 @@ const ACCOUNT_PREFIX := "backbone:"
 
 ## The characters the site accepts in a player key.
 const KEY_CHARS := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-"
+
+## GSSpool, loaded by path: an older GameSpice Core without it only means nothing is saved.
+const SPOOL := "res://addons/gs_core/core/gs_spool.gd"
+
+## Refusals in a row, with nothing accepted between, after which batches are dropped whole instead of split.
+const REFUSED_RUN := 16
 
 ## The backbone client. Any object with
 ## [code]post_integration(String, Dictionary)[/code] — GameSpice Auth's
@@ -81,6 +90,16 @@ var failures: int = 0
 var last_error: String = ""
 
 var _queue: Array[Dictionary] = []
+## The batch in flight, out of the queue until it is answered.
+var _sending: Array[Dictionary] = []
+## The client a flush is waiting on. One freed mid-request never answers, so it does not count as busy.
+var _posting: Object = null
+## Unlocks per request while a refused batch is being narrowed down; 0 is [member batch_limit].
+var _part: int = 0
+var _refused_run: int = 0
+var _spool: RefCounted = null
+var _spool_checked: bool = false
+var _save_due: bool = false
 var _defined: bool = false
 
 # Edge state for the log, so a condition that lasts is said once when it starts and
@@ -159,16 +178,28 @@ func queue(player: String, id: StringName, at: int) -> GSResult:
 	# Deduplicated against what is already queued. An unlock happens once ever, so two
 	# of them in one batch is a bug on this side and the backbone should not be the
 	# thing that notices.
-	for held in _queue:
-		if str(held["player"]) == player and str(held["key"]) == String(id):
-			return GSResult.success(0)
+	_attach_spool()
+	if _holds(_sending, player, String(id)) or _holds(_queue, player, String(id)):
+		return GSResult.success(0)
 
 	_queue.append({
 		"player": player,
 		"key": String(id),
 		"unlockedAt": at,
 	})
+	_trim()
+	_save_soon()
+	return GSResult.success(_queue.size())
 
+
+static func _holds(list: Array[Dictionary], player: String, key: String) -> bool:
+	for held in list:
+		if held["player"] == player and held["key"] == key:
+			return true
+	return false
+
+
+func _trim() -> void:
 	while _queue.size() > queue_limit:
 		_queue.remove_at(0)
 		dropped += 1
@@ -177,11 +208,49 @@ func queue(player: String, id: StringName, at: int) -> GSResult:
 		# either an outage outlasting the queue or nothing calling flush() at all.
 		if not _warned_overflow:
 			_warned_overflow = true
-			GSLog.warn(CHANNEL, "the unlock queue is full; the oldest are being dropped", {
+			GSLog.warn(CHANNEL, "the unlock queue is full; the oldest are being dropped", {  # perf-lint: allow alloc once per outage
 				"limit": queue_limit, "sent": sent, "failures": failures,
 			})
 
-	return GSResult.success(_queue.size())
+
+## Saves the unlocks not yet accepted, for the next start to send if this process is killed. It runs by itself
+## after every change; call it when the process is about to end.
+func save_pending() -> void:
+	_save_due = false
+	_attach_spool()
+	if _spool != null:
+		_spool.call("save", {} if pending() == 0 else {"unlocks": _sending + _queue})
+
+
+## One save for all the unlocks of a frame.
+func _save_soon() -> void:
+	if _spool != null and not _save_due:
+		_save_due = true
+		save_pending.call_deferred()
+
+
+## Takes over what killed processes left, the first time there is a client, which names whose it is.
+## The site ignores an unlock it already has, so one that was sent just before the kill is harmless.
+func _attach_spool() -> void:
+	var backbone := _client()
+	if _spool_checked or backbone == null:
+		return
+	_spool_checked = true
+	if not ResourceLoader.exists(SPOOL):
+		return
+	_spool = (load(SPOOL) as GDScript).call("for_client", "achievements", backbone)
+	while _spool != null:
+		var state: Dictionary = _spool.call("recover")  # perf-lint: allow untyped_array a decoded file
+		if state.is_empty():
+			return
+		var left: Array[Dictionary] = []
+		for row: Dictionary in state.get("unlocks", []):
+			if not _holds(_queue, row["player"], row["key"]):
+				left.append(row)
+		GSLog.info(CHANNEL, "sending unlocks an ended process had not reported", {"unlocks": left.size()})
+		_queue = left + _queue
+		_trim()
+		save_pending()
 
 
 ## Declares the catalogue, so a site can show an achievement nobody has earned yet.
@@ -207,8 +276,14 @@ func define(catalogue: GSAchievementCatalogue, app: String = "") -> GSResult:
 	return res
 
 
-## Sends everything queued, in batches.
+## Sends everything queued, in batches. A batch the site calls invalid is sent again in smaller ones, until the
+## unlock at fault is alone and dropped; the rest still go, and that refusal is the result.
+## One flush runs at a time: a call made meanwhile gets that one's result.
 func flush() -> GSResult:
+	if _posting != null and is_instance_valid(_posting):
+		return await flush_ended
+	_put_back()
+	_attach_spool()
 	if _queue.is_empty():
 		return GSResult.success(0)
 
@@ -223,70 +298,104 @@ func flush() -> GSResult:
 			GSError.CODE_STATE, "No backbone client is available."
 		)
 
+	_posting = backbone
+	var res := await _send_all(backbone)
+	_posting = null
+	save_pending()
+	flush_ended.emit(res)
+	return res
+
+
+func _send_all(backbone: Object) -> GSResult:
 	var total := 0
+	var lost: GSResult = null
 
 	while not _queue.is_empty():
-		var batch: Array = []
-		while not _queue.is_empty() and batch.size() < batch_limit:
-			batch.append(_queue.pop_front())
+		var most := maxi(batch_limit, 1)
+		_sending = _queue.slice(0, most if _part <= 0 else mini(_part, most))  # perf-lint: allow alloc once per batch sent
+		_queue = _queue.slice(_sending.size())  # perf-lint: allow alloc once per batch sent
 
-		var res: GSResult = await backbone.call(
-			"post_integration", UNLOCK_PATH, {"unlocks": batch}
-		)
+		var body := {"unlocks": _sending}  # perf-lint: allow alloc one request per batch
+		var res: GSResult = await backbone.call("post_integration", UNLOCK_PATH, body)  # perf-lint: allow dynamic_call one request per batch
 
 		if not res.ok:
 			failures += 1
-			last_error = str(res.error)
+			last_error = str(res.error)  # perf-lint: allow string_build only on a failed request
 
-			# Put them back at the front, in order, unless the backbone said the
-			# request itself was wrong. A retryable failure is a network problem and
-			# the unlocks are still true; a 400 means resending them forever would be
-			# a loop nobody notices until the log fills.
 			if should_retry(res.error):
-				for i in range(batch.size() - 1, -1, -1):
-					_queue.push_front(batch[i])
+				_put_back()
+				_note_failing()
+				return res.wrap("Could not report achievement unlocks.")
 
-				# Retryable: nothing is lost yet, so the outage is reported on its
-				# edges -- WARN when it starts, DEBUG while every flush repeats it.
-				if _failing:
-					GSLog.debug(CHANNEL, "unlock reporting still failing", {
-						"pending": _queue.size(), "error": last_error,
-					})
-				else:
-					GSLog.warn(CHANNEL, "unlock reporting is failing; the batch will be retried", {
-						"pending": _queue.size(), "error": last_error,
-					})
-				_failing = true
-			else:
-				dropped += batch.size()
-				# ERROR every time: these unlocks are gone, and a refusal the backbone
-				# will not retry is usually a contract or a scope the operator can fix.
-				GSLog.error(CHANNEL, "the backbone refused unlocks; the batch was dropped", {
-					"dropped": batch.size(), "error": last_error, "scope": SCOPE_WRITE,
-				})
+			var invalid := res.error.http_status in [400, 413, 422]
+			_refused_run += 1
+			if invalid and _sending.size() > 1 and _refused_run <= REFUSED_RUN:
+				_part = _sending.size() / 2
+				_put_back()
+				continue
 
-			return res.wrap("Could not report achievement unlocks.")
+			_report_lost()
+			lost = res.wrap("Could not report achievement unlocks.")
+			if not invalid:
+				return lost
+			_widen()
+			continue
 
-		# A 200 can still carry refusals: the backbone names every unlock whose
-		# achievement it has no definition for (a define that failed, or an id the
-		# catalogue does not hold) and applies the rest. Those unlocks are gone, and
-		# without this line nothing on this side would ever say so.
-		if res.value is Dictionary and (res.value as Dictionary).get("refused") is Array:
-			GSLog.error(CHANNEL, "the backbone refused some unlocks; declare the catalogue first", {
-				"refused": (res.value as Dictionary)["refused"], "defined": _defined,
-			})
-
-		sent += batch.size()
-		total += batch.size()
+		_report_refused(res)
+		_refused_run = 0
+		sent += _sending.size()
+		total += _sending.size()
+		_sending = []  # perf-lint: allow alloc once per batch sent
+		_widen()
 
 	if _failing:
 		_failing = false
-		GSLog.info(CHANNEL, "unlock reporting recovered", {"sent": total})
+		GSLog.info(CHANNEL, "unlock reporting recovered", {"sent": total})  # perf-lint: allow alloc once per outage
 
 	_warned_overflow = false
 	_warned_no_client = false
 
-	return GSResult.success(total)
+	return lost if lost != null else GSResult.success(total)
+
+
+## Puts the batch in flight back at the front, in order.
+func _put_back() -> void:
+	if not _sending.is_empty():
+		_queue = _sending + _queue  # perf-lint: allow alloc only on a failed request
+		_sending = []  # perf-lint: allow alloc once per batch sent
+
+
+## Batches grow back once the unlock at fault is gone, or straight away when everything is being refused.
+func _widen() -> void:
+	_part = 0 if _part * 2 >= batch_limit or _refused_run > REFUSED_RUN else _part * 2
+
+
+## Nothing is lost yet, so an outage is reported on its edges: WARN when it starts, DEBUG while it repeats.
+func _note_failing() -> void:
+	var level := GSLog.Level.DEBUG if _failing else GSLog.Level.WARN
+	_failing = true
+	GSLog.at(level, CHANNEL, "unlock reporting is failing; the batch will be retried", {  # perf-lint: allow alloc only on a failed request
+		"pending": pending(), "error": last_error,
+	})
+
+
+## A 200 can still carry refusals: the backbone names every unlock whose achievement it has no definition for
+## and applies the rest. Those are gone, and nothing else on this side would ever say so.
+func _report_refused(res: GSResult) -> void:
+	if res.value is Dictionary and (res.value as Dictionary).get("refused") is Array:
+		GSLog.error(CHANNEL, "the backbone refused some unlocks; declare the catalogue first", {
+			"refused": (res.value as Dictionary)["refused"], "defined": _defined,
+		})
+
+
+## Drops the batch in flight. ERROR every time: these unlocks are gone, and a refusal the backbone
+## will not retry is usually a contract or a scope the operator can fix.
+func _report_lost() -> void:
+	dropped += _sending.size()
+	GSLog.error(CHANNEL, "the backbone refused unlocks; they were dropped", {
+		"dropped": _sending.size(), "error": last_error, "scope": SCOPE_WRITE,
+	})
+	_sending = []
 
 
 ## Reads a player's unlocks back from the backbone.
@@ -312,14 +421,14 @@ func fetch_player(player: String) -> GSResult:
 
 
 func pending() -> int:
-	return _queue.size()
+	return _queue.size() + _sending.size()
 
 
 func describe() -> Dictionary:
 	return {
 		"available": is_available(),
 		"defined": _defined,
-		"pending": _queue.size(),
+		"pending": pending(),
 		"sent": sent,
 		"dropped": dropped,
 		"failures": failures,
@@ -330,7 +439,7 @@ func describe() -> Dictionary:
 func describe_lines() -> PackedStringArray:
 	var out := PackedStringArray()
 	out.append("achievement reporter: %d pending, %d sent, %d dropped, %d failures" % [
-		_queue.size(), sent, dropped, failures
+		pending(), sent, dropped, failures
 	])
 	if not is_available():
 		out.append("  no backbone client; nothing is being reported")

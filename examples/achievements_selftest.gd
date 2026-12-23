@@ -12,8 +12,8 @@ extends "res://examples/achievements_selftest_rules.gd"
 ## godot --headless --path . res://examples/achievements_selftest.tscn
 ## [/codeblock]
 
-const SECTIONS := 14
-const CHECKS := 183
+const SECTIONS := 15
+const CHECKS := 189
 
 
 ## A stand-in for GameSpice Stats' tracker, which this addon never names.
@@ -97,6 +97,7 @@ func _run() -> void:
 	await _test_listing()
 	await _test_stats_link()
 	await _test_reporter()
+	await _test_reporter_isolates_and_saves()
 	await _test_tracker_reports()
 	await _test_drain()
 	await _test_saving()
@@ -523,6 +524,55 @@ func _test_reporter() -> void:
 	_check(not homeless.is_available(), "a reporter with no client is not available")
 	var nowhere: GSResult = await homeless.flush()
 	_check(nowhere.ok, "and flushing an empty queue is not a failure")
+
+
+## Refuses a whole request for one key, as the site's schema does.
+class PickyBackbone extends FakeBackbone:
+	var config := PickyConfig.new()
+	var bad := ""
+
+	func post_integration(path: String, body: Dictionary) -> GSResult:
+		for row: Dictionary in body.get("unlocks", []):
+			if row["player"] == bad:
+				calls.append({"path": path, "body": body.duplicate(true)})
+				return GSResult.failure(GSError.from_http(400, '{"error":"Invalid payload."}'))
+		return super(path, body)
+
+
+class PickyConfig extends RefCounted:
+	var integration_token := "selftest-%d" % Time.get_ticks_usec()
+
+
+func _test_reporter_isolates_and_saves() -> void:
+	_section("one bad unlock, and a killed process")
+
+	var picky := PickyBackbone.new()
+	picky.bad = "u_7"
+	var reporter := GSAchievementReporter.with_client(picky)
+	for i in 20:
+		reporter.queue("u_%d" % i, &"k10", 100 + i)
+	var res: GSResult = await reporter.flush()
+	_check(not res.ok and reporter.pending() == 0, "a refused unlock is reported and the queue empties")
+	_check(reporter.sent == 19 and reporter.dropped == 1, "and only the one at fault is lost")
+
+	picky.bad = ""
+	picky.fail = true
+	reporter.queue("u_ada", &"k10", 200)
+	await reporter.flush()
+	reporter.queue("u_bo", &"k10", 201)
+	reporter.save_pending()
+	_check(reporter.pending() == 2, "an outage keeps both unlocks")
+	reporter = null
+
+	picky.fail = false
+	picky.calls.clear()
+	var next := GSAchievementReporter.with_client(picky)
+	res = await next.flush()
+	_check(res.ok and int(res.value) == 2, "the next reporter sends what an ended one left")
+	_check(str(picky.calls[0]["body"]["unlocks"][0]["player"]) == "u_ada", "oldest first")
+	var after := GSAchievementReporter.with_client(picky)
+	res = await after.flush()
+	_check(res.ok and int(res.value) == 0, "and nothing is left for the one after")
 
 
 func _calls_to(backbone: FakeBackbone, path: String) -> Array[Dictionary]:

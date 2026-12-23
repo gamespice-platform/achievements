@@ -74,6 +74,10 @@ Both writes are idempotent: a re-sent define changes nothing, and an unlock alre
 
 **The tracker drives the reporter; nothing else does.** With `report_to_backbone` on, `GSAchievementTracker` calls `report()` every `report_interval` seconds (10 by default): it declares the catalogue once (retried on a doubling delay while the backbone is unreachable, abandoned after a refusal it will not retry) and then flushes the queue. The tracker is the owner because it is the node a host already places and the family has no autoload to hang a timer on. Unlocks wait for the declaration: the site refuses one it has no definition for, and would never see it again. `await tracker.drain()` before shutting down, so the last round's unlocks are not left queued; GameSpice Game registers it with the server's `drain_fns`.
 
+**Unlocks the site has not accepted survive a kill.** Every change to the queue is saved through GameSpice Core's `GSSpool`, under a hash of the integration token, and the next start with that credential sends them; the site ignores an unlock it already has. Nothing is saved without a token, on web, or where `user://` does not outlive the process.
+
+**One bad unlock does not take its batch with it.** A batch the site calls invalid (400, 413, 422) is halved and sent again until the unlock at fault is alone, and only that one is dropped. After 16 refusals with nothing accepted between them the contract itself is broken, and batches are dropped whole.
+
 The reporter refuses a `backbone:`-prefixed account id as a player key before it leaves the process, which is GameSpice Stats' rule and GameSpice User's reason: an operator must not be able to correlate their players across servers, and a report carrying an account uid would undo that from the reporting side.
 
 ## The points reporter
