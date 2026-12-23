@@ -321,13 +321,10 @@ func _seal() -> GSResult:
 	return GSResult.success(null)
 
 
-# Resending the same bytes only helps when the site never judged them: a network fault,
-# a 5xx or a 429. Any other 4xx (bad_batch, 413, 401, 403) would fail the same forever.
+# Resending the same bytes only helps when the site never judged them. Any other 4xx (bad_batch,
+# 413, 401, 403) would fail the same forever.
 func _should_retry(error: GSError) -> bool:
-	if error == null or not error.is_retryable():
-		return false
-	var status := error.http_status
-	return status == 0 or status == 408 or status == 429 or status >= 500
+	return GSAchievementReporter.should_retry(error)
 
 
 func _tally(results: Array) -> void:

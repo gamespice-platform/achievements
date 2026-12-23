@@ -42,9 +42,13 @@ class FakeBackbone extends RefCounted:
 	var calls: Array[Dictionary] = []
 	var fail: bool = false
 	var retryable: bool = true
+	## Answered instead of a success when set.
+	var error: GSError = null
 
 	func post_integration(path: String, body: Dictionary) -> GSResult:
 		calls.append({"path": path, "body": body.duplicate(true)})
+		if error != null:
+			return GSResult.failure(error)
 		if fail:
 			var code := GSError.CODE_NETWORK if retryable else GSError.CODE_INVALID
 			return GSResult.fail(code, "the backbone said no")
@@ -94,6 +98,7 @@ func _run() -> void:
 	await _test_stats_link()
 	await _test_reporter()
 	await _test_tracker_reports()
+	await _test_drain()
 	await _test_saving()
 	await _test_default_store()
 	await _test_sql_store()
@@ -501,6 +506,19 @@ func _test_reporter() -> void:
 		"a refusal drops them instead, rather than resending them for ever"
 	)
 
+	backbone.error = GSError.make(GSError.CODE_STATE, "The backbone is failing; not asking again.")
+	reporter.queue("u_di", &"k10", 103)
+	await reporter.flush()
+	_check(reporter.pending() == 1, "the client's own pause keeps the unlock")
+	backbone.error = GSError.from_http(400, '{"error":"Unauthorized."}')
+	await reporter.flush()
+	_check(reporter.pending() == 1, "a clock refusal keeps the unlock")
+	backbone.error = GSError.from_http(400, '{"error":"Invalid payload."}')
+	await reporter.flush()
+	_check(reporter.pending() == 0 and reporter.dropped > 0, "an invalid payload is dropped, not resent for ever")
+	backbone.error = null
+	_check(not GSAchievementReporter.is_player_key("u ada"), "a key the site would refuse is refused here")
+
 	var homeless := GSAchievementReporter.new()
 	_check(not homeless.is_available(), "a reporter with no client is not available")
 	var nowhere: GSResult = await homeless.flush()
@@ -628,6 +646,29 @@ func _test_tracker_reports() -> void:
 		"report() sends what is queued without waiting for the timer"
 	)
 	quiet.queue_free()
+
+
+## What a quitting server awaits: a declaration waiting out its delay is tried at once.
+func _test_drain() -> void:
+	var backbone := FakeBackbone.new()
+	backbone.fail = true
+	backbone.retryable = true
+	var tracker := _tracker()
+	tracker.reporter = GSAchievementReporter.with_client(backbone)
+	tracker.report_interval = 600.0
+	tracker.report_to_backbone = true
+	await tracker.begin("u_cy")
+	tracker.unlock("u_cy", &"opening_day")
+	await tracker.report()
+	_check(tracker.reporter.pending() == 1, "a failed declaration holds the unlock")
+	_check(
+		(await tracker.report()).ok and backbone.calls.size() == 1,
+		"and waits out its delay before asking again"
+	)
+	backbone.fail = false
+	await tracker.drain()
+	_check(tracker.reporter.pending() == 0 and tracker.reporter.sent == 1, "drain() leaves nothing queued")
+	tracker.queue_free()
 
 
 func _test_saving() -> void:

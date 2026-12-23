@@ -207,6 +207,13 @@ func _test_retry() -> void:
 	_check(a["batch"] == b["batch"] and a["sig"] == b["sig"], "resent byte-identical, same eventId and sig")
 	_check(r.pending() == 0 and r.accepted == 2, "and both are answered once")
 
+	r.report("u_di", "kill")
+	backbone.fail_with = GSError.make(GSError.CODE_STATE, "The backbone is failing; not asking again.")
+	await r.flush()
+	_check(r.pending() == 1 and r.dropped == 0, "the client's own pause keeps the batch")
+	backbone.fail_with = null
+	await r.flush()
+
 	var dropped_ids: Array = []
 	r.batch_dropped.connect(func(ids: PackedStringArray, _e: String) -> void: dropped_ids.append_array(ids))
 	r.report("u_cy", "kill")

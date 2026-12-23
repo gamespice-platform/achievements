@@ -39,7 +39,7 @@ Paths except `examples/` are in `addons/gs_achievements/`.
 
 The family's two steps ([family CLAUDE.md](../../CLAUDE.md#validating-anything)), then `godot --headless --path . res://examples/achievements_selftest.tscn` and `res://examples/points_selftest.tscn`. The SQL store against real databases, through gs-sql's gateway (SQLite always; Postgres and MySQL/MariaDB when `GS_SQL_PG_DSN` / `GS_SQL_MYSQL_DSN` are set): `../gs-sql/tools/test_live.sh . res://examples/achievements_sql_live.tscn`.
 
-The suite prints six `ERR achievements …` lines on every green run (five `could not be read`, one refused unlock batch), two of them in its SQL section. They are the point: a store never opened and a read failure, each asserted to be reported as a failed load rather than a blank player.
+The suite prints seven `ERR achievements …` lines on every green run (five `could not be read`, two refused unlock batches), two of them in its SQL section. They are the point: a store never opened and a read failure, each asserted to be reported as a failed load rather than a blank player.
 
 The points suite prints four `ERR achievements.points` lines (a PEM that is not a key, a missing key file, a 400 batch dropped, a full queue) and one engine `Error parsing key` line for that PEM, each asserted.
 
@@ -57,6 +57,6 @@ The points suite prints four `ERR achievements.points` lines (a PEM that is not 
 - Never send a `backbone:` account id as a player key. [design](docs/design.md#the-backbone-reporter)
 - The define and unlock bodies are website-city's `~/types/integration/achievements.ts` schemas; change both sides together and re-check them side by side. [design](docs/design.md#the-backbone-reporter)
 
-- The points reporter never sends an amount, signs each batch once and resends it byte-identical, and resends only on a network fault, 5xx or 429. Its body is website-city's `docs/app-points.md`; change both sides together. Unsent events are journalled (`persist_queue`, default on) and replayed by the next `configure()` on the same file; never drop that journal on a restart. [design](docs/design.md#the-points-reporter) [design](docs/design.md#the-points-reporter)
+- The points reporter never sends an amount, signs each batch once and resends it byte-identical, and resends only what `GSAchievementReporter.should_retry` allows. Its body is website-city's `docs/app-points.md`; change both sides together. Unsent events are journalled (`persist_queue`, default on) and replayed by the next `configure()` on the same file; never drop that journal on a restart. [design](docs/design.md#the-points-reporter) [design](docs/design.md#the-points-reporter)
 
 Deliberately not here: art and toasts, counting, tier implication, cross-server totals beyond a shared store, anti-cheat. [design](docs/design.md#deliberately-not-here)

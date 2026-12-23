@@ -55,6 +55,9 @@ const PLAYER_PATH := "achievements/player"
 ## Prefix of an account-shaped id this reporter refuses as a player.
 const ACCOUNT_PREFIX := "backbone:"
 
+## The characters the site accepts in a player key.
+const KEY_CHARS := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._:-"
+
 ## The backbone client. Any object with
 ## [code]post_integration(String, Dictionary)[/code] — GameSpice Auth's
 ## [code]GSBackboneClient[/code] in practice, which is not named here.
@@ -115,7 +118,25 @@ static func is_player_key(candidate: String) -> bool:
 		return false
 	if candidate.begins_with(ACCOUNT_PREFIX):
 		return false
+	# The site refuses a whole batch for one key outside this set.
+	for i in candidate.length():
+		if not KEY_CHARS.contains(candidate[i]):
+			return false
 	return true
+
+
+## Whether the same request is worth sending again after [param error]: true while the site never
+## judged it. No HTTP status means a network fault or the client's own limit or pause; a wrong
+## clock or a reused nonce is a 400 whose body says only "Unauthorized.".
+static func should_retry(error: GSError) -> bool:
+	if error == null:
+		return false
+	var status := error.http_status
+	if status == 0:
+		return error.is_retryable() or error.code == GSError.CODE_STATE
+	if status == 400:
+		return error.detail.contains("Unauthorized.")
+	return status == 408 or status == 429 or status >= 500
 
 
 ## Adds one unlock to the queue. Never blocks and never fails a game.
@@ -221,7 +242,7 @@ func flush() -> GSResult:
 			# request itself was wrong. A retryable failure is a network problem and
 			# the unlocks are still true; a 400 means resending them forever would be
 			# a loop nobody notices until the log fills.
-			if res.error != null and res.error.is_retryable():
+			if should_retry(res.error):
 				for i in range(batch.size() - 1, -1, -1):
 					_queue.push_front(batch[i])
 

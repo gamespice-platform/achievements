@@ -42,6 +42,9 @@ signal load_failed(player: String, error: GSError)
 ## A save failed. Worth surfacing: it is the one failure a player feels.
 signal save_failed(player: String, error: GSError)
 
+## Emitted when a send that reached the reporter is over, whatever its result.
+signal report_ended
+
 @export_group("Catalogue")
 
 @export var catalogue: GSAchievementCatalogue = null
@@ -195,8 +198,7 @@ func _tick_report(delta: float) -> void:
 ## Declares the catalogue if that is still due, then sends every queued unlock.
 ##
 ## Called on [member report_interval] while [member report_to_backbone] is on. A host
-## can also await it itself -- before a shutdown, say, so the last round's unlocks are
-## not left in the queue. Returns what [method GSAchievementReporter.flush] returned,
+## can also await it itself; before a shutdown await [method drain] instead. Returns what [method GSAchievementReporter.flush] returned,
 ## or success(0) when there was nothing to do.
 func report() -> GSResult:
 	if reporter == null or catalogue == null or _reporting:
@@ -207,21 +209,42 @@ func report() -> GSResult:
 		# send it to. Declaring the catalogue waits for a client to exist.
 		return await reporter.flush()
 
+	# The site refuses an unlock it has no definition for and never sees it again, so
+	# unlocks wait in the queue until the catalogue is declared.
+	if _define_due and _define_wait > 0.0:
+		return GSResult.success(0)
+
 	_reporting = true
 
 	if _define_due and _define_wait <= 0.0:
 		var declared: GSResult = await reporter.define(catalogue, report_app)
 		if declared.ok:
 			_define_due = false
-		elif declared.error != null and declared.error.is_retryable():
+		elif GSAchievementReporter.should_retry(declared.error):
 			_define_backoff = clampf(maxf(_define_backoff * 2.0, report_interval), 0.0, 600.0)
 			_define_wait = _define_backoff
+			_reporting = false
+			report_ended.emit()
+			return declared
 		else:
 			_define_due = false
 
 	var res: GSResult = await reporter.flush()
 	_reporting = false
+	report_ended.emit()
 	return res
+
+
+## Saves every changed player and sends every queued unlock, for a server that is about to quit.
+## Waits for a send already under way and ignores a declaration's retry delay.
+func drain() -> GSResult:
+	await flush()
+	while _reporting:
+		await report_ended
+	if not report_to_backbone:
+		return GSResult.success(0)
+	_define_wait = 0.0
+	return await report()
 
 
 # --- Players ---------------------------------------------------------------
